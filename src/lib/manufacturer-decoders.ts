@@ -1,6 +1,7 @@
 // Manufacturer-specific VIN pattern decoders
 // These supplement NHTSA data with detailed EU-spec decoding
 // File: src/lib/manufacturer-decoders.ts
+import { decodeModelYear } from "./wmi";
 
 interface ManufacturerDecode {
   model: string | null;
@@ -56,7 +57,7 @@ function decodeToyota(vin: string): ManufacturerDecode {
   var engine = TOYOTA_ENGINE_POS5[vin[4]] || null;
   var body = TOYOTA_BODY_POS4[vin[3]] || null;
   var plant = TOYOTA_PLANTS[vin[10]] || null;
-  var year = decodeYear(vin[9]);
+  var year = decodeModelYear(vin[9]);
 
   return {
     model: model, body: body, engine: engine, year: year,
@@ -96,7 +97,7 @@ function decodeBMW(vin: string): ManufacturerDecode {
   var model = BMW_MODEL_SERIES[vin[3]] || null;
   var engine = BMW_ENGINES[vin[6]] || null;
   var plant = BMW_PLANTS[vin[10]] || null;
-  var year = decodeYear(vin[9]);
+  var year = decodeModelYear(vin[9]);
 
   return {
     model: model, body: null, engine: engine, year: year,
@@ -124,7 +125,7 @@ var VW_ENGINES: Record<string, string> = {
 function decodeVW(vin: string): ManufacturerDecode {
   var model = VW_MODELS[vin[6]] || VW_MODELS[vin[7]] || null;
   var engine = VW_ENGINES[vin[4]] || null;
-  var year = decodeYear(vin[9]);
+  var year = decodeModelYear(vin[9]);
 
   return {
     model: model, body: null, engine: engine, year: year,
@@ -145,7 +146,7 @@ var MB_MODELS: Record<string, string> = {
 
 function decodeMercedes(vin: string): ManufacturerDecode {
   var model = MB_MODELS[vin[6]] || MB_MODELS[vin[7]] || null;
-  var year = decodeYear(vin[9]);
+  var year = decodeModelYear(vin[9]);
 
   return {
     model: model, body: null, engine: null, year: year,
@@ -154,27 +155,13 @@ function decodeMercedes(vin: string): ManufacturerDecode {
   };
 }
 
-// === YEAR DECODER ===
-var YEAR_CODES: Record<string, number> = {
-  "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
-  "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
-  "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
-  "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029,
-  "Y": 2030, "1": 2001, "2": 2002, "3": 2003, "4": 2004,
-  "5": 2005, "6": 2006, "7": 2007, "8": 2008, "9": 2009,
-};
-
-function decodeYear(char: string): number | null {
-  return YEAR_CODES[char.toUpperCase()] || null;
-}
-
 // === MAIN DISPATCHER ===
 export function manufacturerDecode(vin: string): ManufacturerDecode | null {
   var wmi = vin.substring(0, 3).toUpperCase();
   var wmi2 = vin.substring(0, 2).toUpperCase();
 
   // Toyota
-  if (["JT", "SB"].includes(wmi2) || ["SB1", "NMT", "VNK", "2T1", "4T1"].includes(wmi) || wmi.startsWith("5T")) {
+  if (["JT"].includes(wmi2) || ["SB1", "NMT", "VNK", "2T1", "4T1"].includes(wmi) || wmi.startsWith("5T")) {
     if (wmi === "SBM") return null; // McLaren, not Toyota
     return decodeToyota(vin);
   }

@@ -150,50 +150,105 @@ export var WMI_DB: Record<string, { make: string; country: string; type?: string
   "YB1": { make: "Volvo Trucks", country: "Sweden" },
   "XLB": { make: "DAF", country: "Netherlands" },
   "WMA": { make: "MAN", country: "Germany", type: "Truck" },
-  "WDB": { make: "Mercedes-Benz", country: "Germany" },
   "YV2": { make: "Volvo Trucks", country: "Sweden" },
   "3AK": { make: "Freightliner", country: "USA", type: "Truck" },
   "4V4": { make: "Volvo Trucks", country: "USA" },
   // LITHUANIA common imports (additional patterns)
   "TRU": { make: "Audi", country: "Hungary" },
-  "WF0": { make: "Ford", country: "Germany" },
   "VN1": { make: "Renault", country: "France", type: "Van" },
   "WV0": { make: "Volkswagen", country: "Poland" },
 };
 
-// Year decode from VIN position 10
+// VIN model year codes repeat every 30 years. Choose the newest plausible
+// year, but do not jump into the future beyond the next model year.
 export var YEAR_CODES: Record<string, number> = {
-  "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
-  "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
-  "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
-  "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029,
-  "Y": 2030, "1": 2031, "2": 2032, "3": 2033, "4": 2034,
-  "5": 2035, "6": 2036, "7": 2037, "8": 2038, "9": 2039,
+  "A": 1980, "B": 1981, "C": 1982, "D": 1983, "E": 1984,
+  "F": 1985, "G": 1986, "H": 1987, "J": 1988, "K": 1989,
+  "L": 1990, "M": 1991, "N": 1992, "P": 1993, "R": 1994,
+  "S": 1995, "T": 1996, "V": 1997, "W": 1998, "X": 1999,
+  "Y": 2000, "1": 2001, "2": 2002, "3": 2003, "4": 2004,
+  "5": 2005, "6": 2006, "7": 2007, "8": 2008, "9": 2009,
 };
 
-export function decodeWMI(vin: string) {
-  var wmi = vin.substring(0, 3).toUpperCase();
-  var yearChar = vin.length >= 10 ? vin[9].toUpperCase() : "";
-  var year = YEAR_CODES[yearChar] || null;
-  // 1. Exact 3-char match (highest priority)
-  var entry = WMI_DB[wmi];
-  if (entry) {
-    return { wmi: wmi, make: entry.make, country: entry.country, type: entry.type || "Passenger", year: year, source: "wmi_offline" };
+export function decodeModelYear(char: string, referenceYear?: number): number | null {
+  if (!char) return null;
+  var baseYear = YEAR_CODES[char.toUpperCase()];
+  if (!baseYear) return null;
+
+  var maxYear = (referenceYear || new Date().getFullYear()) + 1;
+  var year = baseYear;
+  while (year + 30 <= maxYear) {
+    year += 30;
   }
-  // 2. Try first 2 chars but ONLY match entries that are exactly 3 chars and share first 2
-  // Skip entries where 3rd char differs significantly (avoids SB1->SBM confusion)
-  var wmi2 = vin.substring(0, 2).toUpperCase();
-  var bestMatch = null;
+  return year;
+}
+
+function inferCountryFromVinPrefix(vin: string): string | null {
+  var first = vin[0];
+  var second = vin[1];
+
+  if (["1", "4", "5"].includes(first)) return "USA";
+  if (first === "2") return "Canada";
+  if (first === "3") return "Mexico";
+  if (first === "6") return "Australia";
+  if (first === "9") return "Brazil";
+  if (first === "J") return "Japan";
+  if (first === "K") return "South Korea";
+  if (first === "L") return "China";
+  if (first === "S") return "UK";
+  if (first === "W") return "Germany";
+  if (first === "Z") return "Italy";
+  if (first === "N") return "Turkey";
+  if (first === "Y") return "Europe";
+
+  if (first === "V") {
+    if (["F", "R"].includes(second)) return "France";
+    if (second === "S") return "Spain";
+    return "Europe";
+  }
+  if (first === "M") return "Asia";
+  return null;
+}
+
+function findBestWmiMatch(vin: string): string | null {
+  var best: string | null = null;
   for (var key in WMI_DB) {
-    if (key.length === 3 && key.substring(0, 2) === wmi2) {
-      // Prefer entries from same country region
-      if (!bestMatch) bestMatch = key;
+    if (vin.startsWith(key) && (!best || key.length > best.length)) {
+      best = key;
     }
   }
-  if (bestMatch) {
-    return { wmi: wmi, make: WMI_DB[bestMatch].make + " (approx)", country: WMI_DB[bestMatch].country, type: WMI_DB[bestMatch].type || "Passenger", year: year, source: "wmi_partial" };
+  return best;
+}
+
+export function decodeWMI(vin: string) {
+  vin = vin.toUpperCase();
+  var wmi = vin.substring(0, 3);
+  var yearChar = vin.length >= 10 ? vin[9].toUpperCase() : "";
+  var year = decodeModelYear(yearChar);
+
+  var matchedWmi = findBestWmiMatch(vin);
+  var entry = matchedWmi ? WMI_DB[matchedWmi] : null;
+  if (entry) {
+    return {
+      wmi: wmi,
+      matched_wmi: matchedWmi,
+      make: entry.make,
+      country: entry.country,
+      type: entry.type || "Passenger",
+      year: year,
+      source: "wmi_offline",
+    };
   }
-  return { wmi: wmi, make: null, country: null, type: null, year: year, source: "unknown" };
+
+  return {
+    wmi: wmi,
+    matched_wmi: null,
+    make: null,
+    country: inferCountryFromVinPrefix(vin),
+    type: null,
+    year: year,
+    source: "country_prefix",
+  };
 }
 
 export function validateVIN(vin: string): { valid: boolean; error?: string } {
