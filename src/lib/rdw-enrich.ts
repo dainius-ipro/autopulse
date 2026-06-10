@@ -28,6 +28,9 @@ export async function enrichFromRDW(vin: string): Promise<RDWEnrichment | null> 
   // Strategy: search RDW for vehicles with same VIN prefix (first 11 chars)
   // This finds the same model/variant in Netherlands registry
   // Then we get full specs from that match
+  if (process.env.RDW_ALLOW_MAKE_ONLY_ENRICH !== "true") {
+    return null;
+  }
 
   var prefix = vin.substring(0, 11);
 

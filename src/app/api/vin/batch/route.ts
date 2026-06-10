@@ -1,8 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getVinCache, putVinCache } from "@/lib/dynamo";
-import { decodeWMI, validateVIN } from "@/lib/wmi";
+import { validateVIN } from "@/lib/wmi";
+import { decodeVin, isFreshCachedDecode } from "@/lib/vin-decoder";
 
-var NHTSA_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVINValuesBatch/";
+async function decodeWithCache(vin: string): Promise<Record<string, any>> {
+  vin = vin.replace(/[\s\-]/g, "").toUpperCase();
+  var validation = validateVIN(vin);
+
+  if (!validation.valid && vin.length !== 17) {
+    return { vin: vin, error: validation.error, validation: validation };
+  }
+
+  var cached = await getVinCache(vin);
+  if (isFreshCachedDecode(cached)) {
+    return { ...cached, source: cached.source || "cache", cached: true, cache_status: "hit" };
+  }
+
+  var result = await decodeVin(vin);
+  result.cached = false;
+  if (cached) result.cache_status = "stale_ignored";
+
+  if (result.make) {
+    putVinCache(result).catch(function() {});
+  }
+
+  return result;
+}
+
+async function decodeInBatches(vins: string[], concurrency: number): Promise<Record<string, any>[]> {
+  var results: Record<string, any>[] = [];
+  var index = 0;
+
+  async function worker() {
+    while (index < vins.length) {
+      var current = index;
+      index++;
+      results[current] = await decodeWithCache(vins[current]);
+    }
+  }
+
+  var workers = [];
+  var count = Math.min(concurrency, vins.length);
+  for (var i = 0; i < count; i++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  return results;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -16,83 +60,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Maximum 50 VINs per batch" }, { status: 400 });
     }
 
-    var results: Record<string, any>[] = [];
-
-    // Check cache first
-    var uncached: string[] = [];
-    for (var i = 0; i < vins.length; i++) {
-      var vin = vins[i].replace(/[\s\-]/g, "").toUpperCase();
-      var cached = await getVinCache(vin);
-      if (cached) {
-        cached.source = "cache";
-        cached.cached = true;
-        results.push(cached);
-      } else {
-        uncached.push(vin);
-      }
-    }
-
-    // Batch decode uncached via NHTSA
-    if (uncached.length > 0) {
-      try {
-        var batchStr = uncached.join(";");
-        var res = await fetch(NHTSA_BATCH_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: "format=json&data=" + encodeURIComponent(batchStr),
-          signal: AbortSignal.timeout(15000),
-        });
-        var data = await res.json();
-
-        if (data.Results) {
-          for (var j = 0; j < data.Results.length; j++) {
-            var r = data.Results[j];
-            var v = (r.VIN || "").toUpperCase();
-            if (!v) continue;
-            var wmi = decodeWMI(v);
-            var item: Record<string, any> = {
-              vin: v,
-              make: r.Make || wmi.make || null,
-              model: r.Model || null,
-              year: r.ModelYear ? parseInt(r.ModelYear) : wmi.year,
-              body: r.BodyClass || null,
-              engine: r.EngineModel || null,
-              displacement: r.DisplacementL ? r.DisplacementL + "L" : null,
-              cylinders: r.EngineCylinders || null,
-              fuel: r.FuelTypePrimary || null,
-              transmission: r.TransmissionStyle || null,
-              drive: r.DriveType || null,
-              plant_country: r.PlantCountry || wmi.country || null,
-              manufacturer: r.Manufacturer || null,
-              vehicle_type: r.VehicleType || null,
-              source: r.ErrorCode === "0" ? "nhtsa" : "nhtsa_partial",
-              decoded_at: new Date().toISOString(),
-            };
-            results.push(item);
-            // Cache async
-            if (item.make) {
-              putVinCache(item).catch(function() {});
-            }
-          }
-        }
-      } catch (e) {
-        // Fallback to WMI for failed batch
-        for (var k = 0; k < uncached.length; k++) {
-          var wmiFallback = decodeWMI(uncached[k]);
-          results.push({
-            vin: uncached[k],
-            make: wmiFallback.make,
-            year: wmiFallback.year,
-            source: "wmi_offline",
-          });
-        }
-      }
-    }
+    var results = await decodeInBatches(vins, 5);
 
     return NextResponse.json({
       count: results.length,
       cached: results.filter(function(r) { return r.cached; }).length,
-      decoded: results.filter(function(r) { return !r.cached; }).length,
+      decoded: results.filter(function(r) { return !r.cached && !r.error; }).length,
+      failed: results.filter(function(r) { return r.error; }).length,
       results: results,
     });
   } catch (e) {
