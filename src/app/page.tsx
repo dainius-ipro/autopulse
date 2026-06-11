@@ -141,6 +141,8 @@ export default function Home() {
         return entry[1] && !shownExtraKeys[entry[0]];
       }).slice(0, 12)
     : [];
+  var cleanVin = vin.replace(/[\s\-]/g, "").toUpperCase();
+  var apiVin = result?.vin || (cleanVin.length === 17 ? cleanVin : "");
 
   return (
     <div style={{ minHeight: "100vh", background: "#fafafa" }}>
@@ -155,7 +157,11 @@ export default function Home() {
         </div>
         <div style={{ display: "flex", gap: 24 }}>
           <span style={{ fontSize: 13, color: "#0f172a", fontWeight: 600 }}>VIN Decoder</span>
-          <a href="/api/vin/WVWZZZ3CZWE123456" style={{ fontSize: 13, color: "#64748b", fontWeight: 500 }}>API Demo</a>
+          {apiVin ? (
+            <a href={"/api/vin/" + apiVin} target="_blank" style={{ fontSize: 13, color: "#64748b", fontWeight: 500 }}>API JSON</a>
+          ) : (
+            <span style={{ fontSize: 13, color: "#cbd5e1", fontWeight: 500 }}>API JSON</span>
+          )}
         </div>
       </nav>
 
@@ -187,12 +193,12 @@ export default function Home() {
             />
             <button
               onClick={decode}
-              disabled={loading || vin.replace(/[\s\-]/g, "").length < 17}
+              disabled={loading || cleanVin.length < 17}
               style={{
                 flex: "0 0 auto", padding: "14px 28px", borderRadius: 10, border: "none",
                 background: loading ? "#94a3b8" : "#0f172a", color: "#fff",
                 fontSize: 14, fontWeight: 700, cursor: loading ? "wait" : "pointer",
-                opacity: vin.replace(/[\s\-]/g, "").length < 17 ? 0.4 : 1,
+                opacity: cleanVin.length < 17 ? 0.4 : 1,
               }}
             >
               {loading ? "Decoding..." : "Decode"}
@@ -200,7 +206,7 @@ export default function Home() {
           </div>
           {error && <div style={{ marginTop: 10, fontSize: 13, color: "#dc2626", fontWeight: 500 }}>{error}</div>}
           <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 11, color: "#94a3b8" }}>{vin.replace(/[\s\-]/g, "").length}/17 characters</span>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>{cleanVin.length}/17 characters</span>
             {result && <span style={{ fontSize: 11, color: "#94a3b8" }}>{decodeTime}ms {result.cached ? "(cached)" : ""}</span>}
           </div>
         </div>
